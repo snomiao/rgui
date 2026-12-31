@@ -144,8 +144,22 @@ export function drawGraph(
     .filter((n) => isContainer.has(n.id))
     .sort((a, b) => depth(a.id) - depth(b.id));
   for (const n of frames) drawContainerFrame(ctx, n, t.k, rule, layout);
+  // Long labels can extend arbitrarily far to either side of a card.
+  // Only cull vertically, in the actual canvas transform (including DPR).
+  const tx = ctx.getTransform?.();
+  const clip = tx && !tx.b && !tx.c && tx.d > 0
+    ? { top: (-tx.f - 2) / tx.d, bottom: (ctx.canvas.height - tx.f + 2) / tx.d }
+    : undefined;
   for (const n of rg.nodes) {
     if (isContainer.has(n.id)) continue;
+    if (clip && !n.draw && !n.body && !n.busy && !n.remote && !n.shared) {
+      const { rowH } = nodeMetrics(n);
+      // Leave room for cap ports and their labels. Always run host hooks.
+      const bleed = 2 * rowH;
+      if ((!summarize || rowH * t.k >= rule.fieldMinPx) &&
+          (n.y > clip.bottom + bleed || n.y + nodeHeight(n) < clip.top - bleed))
+        continue;
+    }
     drawNode(ctx, n, t.k, rule, cover.get(n.id), layout, summarize);
   }
   for (const p of rg.pseudo) drawPseudoNode(ctx, p, t.k, rule, summarize);

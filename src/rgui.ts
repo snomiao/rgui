@@ -2324,12 +2324,13 @@ export function createRgui(
   canvas.addEventListener("pointerup", onPointerUp);
   // a canceled touch (palm rejection, browser gesture steal) must not leave a
   // stuck drag or a half-tracked finger behind
-  canvas.addEventListener("pointercancel", (ev: PointerEvent) => {
+  const onPointerCancel = (ev: PointerEvent) => {
     if (ev.pointerType === "touch") releaseTouch(ev);
     // non-owning pointers (palm rejection on another finger) leave the drag
     // alone; the owner's cancel commits what already mutated live
     if (drag && (dragPointerId === null || ev.pointerId === dragPointerId)) commitCanceledDrag();
-  });
+  };
+  canvas.addEventListener("pointercancel", onPointerCancel);
   // the browser must never pinch-zoom the page or synthesize scrolls from
   // canvas touches — all touch gestures belong to the state machine above
   canvas.style.touchAction = "none";
@@ -2874,6 +2875,19 @@ export function createRgui(
       invalidate();
     },
     autoLayout(opts?: AutoLayoutOptions) {
+      // Store slots so a host can replace nodes during the animation or
+      // from a completion callback. Reindex if the order changes.
+      const indexNodes = () => new Map(graph.nodes.map((n, i) => [n.id, i]));
+      let slots = indexNodes();
+      const currentNode = (id: string) => {
+        const slot = slots.get(id);
+        if (slot === undefined) return;
+        const node = graph.nodes[slot];
+        if (node?.id === id) return node;
+        slots = indexNodes();
+        const next = slots.get(id);
+        return next === undefined ? undefined : graph.nodes[next];
+      };
       const dense = opts?.mode === "dense";
       const target = dense
         ? layoutDenseGraph(graph, {
@@ -2885,26 +2899,27 @@ export function createRgui(
           }).nodes
         : new Map(
             [...layoutGraph(graph, opts)].map(([id, p]) => {
-              const n = graph.nodes.find((m) => m.id === id)!;
+              const n = currentNode(id)!;
               return [id, { ...p, w: n.w, h: nodeHeight(n) }] as const;
             }),
           );
       const moved = [...target].filter(([id, p]) => {
-        const n = graph.nodes.find((m) => m.id === id);
+        const n = currentNode(id);
         return n && (n.x !== p.x || n.y !== p.y || n.w !== p.w || nodeHeight(n) !== p.h);
       });
       if (!moved.length) return;
       const resizedIds = new Set(
         moved
           .filter(([id, p]) => {
-            const n = graph.nodes.find((m) => m.id === id)!;
+            const n = currentNode(id)!;
             return n.w !== p.w || nodeHeight(n) !== p.h;
           })
           .map(([id]) => id),
       );
       const finish = () => {
         for (const [id, p] of moved) {
-          const n = graph.nodes.find((m) => m.id === id)!;
+          const n = currentNode(id);
+          if (!n) continue;
           n.x = p.x;
           n.y = p.y;
           n.w = p.w;
@@ -2922,17 +2937,19 @@ export function createRgui(
       if (opts?.animate === false) return finish();
       const start = new Map(
         moved.map(([id]) => {
-          const n = graph.nodes.find((m) => m.id === id)!;
+          const n = currentNode(id)!;
           return [id, { x: n.x, y: n.y, w: n.w, h: nodeHeight(n) }] as const;
         }),
       );
       const t0 = performance.now();
       const dur = 300;
       const stepFrame = (now: number) => {
+        if (destroyed) return;
         const u = Math.min(1, (now - t0) / dur);
         const e = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
         for (const [id, p] of moved) {
-          const n = graph.nodes.find((m) => m.id === id)!;
+          const n = currentNode(id);
+          if (!n) continue;
           const s0 = start.get(id)!;
           n.x = s0.x + (p.x - s0.x) * e;
           n.y = s0.y + (p.y - s0.y) * e;
@@ -3077,6 +3094,7 @@ export function createRgui(
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerCancel);
       canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("dblclick", onDblClick);
     },
