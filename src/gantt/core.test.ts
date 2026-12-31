@@ -43,6 +43,28 @@ test("controller: tree rows, default folds, toggle", () => {
   expect(names()).toContain("/l/idle/b");
 });
 
+test("controller: an active grandchild opens only its own category across lanes", () => {
+  const c = new GanttController({ now: () => now, storage: null, crosshair: false });
+  const closed = { lane: "l", a: now - 60, due: now, b: now };
+  c.setBars([
+    { ...closed, id: "/l/idle/a" },
+    { ...closed, id: "/l/idle/b" },
+    { ...closed, id: "/l/busy/parent" },
+    { ...closed, id: "/l/busy/sibling" },
+    { id: "/l/busy/parent/child", lane: "other", a: now, due: now + 60 },
+  ]);
+  const ids = () => c.lines.flatMap((line) => (line.bar ? [line.bar.id] : []));
+  expect(ids()).toEqual([
+    "/l/idle",
+    "/l/busy",
+    "/l/busy/parent",
+    "/l/busy/parent/child",
+    "/l/busy/sibling",
+  ]);
+  c.toggle("l", "/l/busy");
+  expect(ids()).toEqual(["/l/idle", "/l/busy"]);
+});
+
 test("controller: zoomAt keeps the time under the point, linear and log", () => {
   for (const log of [false, true]) {
     const c = mk();

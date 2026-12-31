@@ -303,14 +303,19 @@ export class GanttController {
       all = groupRows(this.bars).flatMap((g) => categorize(g.bars as GanttRow[], known)),
       tree = treeOrder(all);
     // categories fold by default unless a descendant is started, overdue or blocked; user choices win
-    const active = new Set<number>();
+    const active = new Set<number>(),
+      path: number[] = [];
+    // In depth-first order, the last row at each shallower depth is an ancestor.
+    // Stop at a marked ancestor because its own ancestors are already marked.
     for (let i = 0; i < tree.length; i++) {
-      if (!isActive(tree[i]!.bar)) continue;
-      for (let j = i - 1, d = tree[i]!.depth; j >= 0 && d > 0; j--)
-        if (tree[j]!.depth < d) {
-          active.add(j);
-          d = tree[j]!.depth;
-        }
+      const { bar, depth } = tree[i]!;
+      path[depth] = i;
+      if (!isActive(bar)) continue;
+      for (let d = depth - 1; d >= 0; d--) {
+        const parent = path[d]!;
+        if (active.has(parent)) break;
+        active.add(parent);
+      }
     }
     let lane: string | undefined,
       hideBelow = Infinity;
