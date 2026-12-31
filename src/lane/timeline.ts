@@ -514,6 +514,13 @@ function fmtInstant(tMs: number, span: number): string {
   return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}.${String(d.getUTCMilliseconds()).padStart(3, "0")}`;
 }
 
+/** Refresh at an eighth of a pixel of motion, or the next clock second for
+ * labels and fold boundaries. Keep the existing 33 ms cadence at high zoom. */
+export function nowFrameDelay(tMs: number, msPerPixel: number): number {
+  const nextSecond = 1000 - (tMs - Math.floor(tMs / 1000) * 1000);
+  return Math.max(33, Math.min(nextSecond, msPerPixel / 8));
+}
+
 /** a coarse duration for distances/off-screen indicators */
 function fmtDur(y: number): string {
   y = Math.abs(y);
@@ -1376,6 +1383,9 @@ export function createTimelineSource(
     const sy = worldToScreenY(view, worldOf(marker.y));
     if (sy < -2 || sy > view.height + 2) return;
     drawLiveNowStroke(ctx, theme, x0, sy + 0.5, W, sy + 0.5);
+    // Measure locally: on the symlog axis the marker slows as it leaves now.
+    const nextY = yBPof(screenToWorldY(view, sy + 1));
+    requestNowFlow(marker.tMs, Math.abs(nextY - marker.y) * SPY * 1000);
     ctx.font = "10px ui-monospace, Menlo, monospace";
     ctx.fillStyle = theme.accent;
     ctx.textAlign = "left";
@@ -1386,12 +1396,11 @@ export function createTimelineSource(
   }
 
   let nowFlowTimer: ReturnType<typeof setTimeout> | null = null;
-  function requestNowFlow() {
-    if (nowFlowTimer !== null) return;
+  function requestNowFlow(tMs: number, msPerPixel: number) {
     nowFlowTimer = setTimeout(() => {
       nowFlowTimer = null;
       onUpdate();
-    }, 33);
+    }, nowFrameDelay(tMs, msPerPixel));
   }
 
   function drawLiveNowStroke(
@@ -1409,7 +1418,6 @@ export function createTimelineSource(
     ctx.lineTo(x1, y1);
     ctx.stroke();
     ctx.lineWidth = 1;
-    requestNowFlow();
   }
 
   /** the fold GRID inside a folding track: vertical phase-slot columns (with
@@ -2836,11 +2844,13 @@ export function createTimelineSource(
     }
 
     // "now" marker: a tick at today's phase in the current row
-    const nowP = fv.projector.project(liveNow().tMs);
+    const { tMs } = liveNow();
+    const nowP = fv.projector.project(tMs);
     if (nowP && nowP.rowIndex >= yearTop && nowP.rowIndex <= yearBot) {
       const x = phaseX(nowP.phase0);
       const y0 = rowTopY(nowP.rowIndex);
       drawLiveNowStroke(ctx, theme, x, y0 + 1, x, y0 + rowH - 1);
+      requestNowFlow(tMs, FOLD_PERIOD_MS[fold]! / usableW);
     }
 
     // events — LOD ladder by row height: dots → micro-lane dots → labels;
@@ -3267,8 +3277,15 @@ export function createTimelineSource(
       }
       return out;
     },
-    draw: (ctx, view, env) =>
-      fold === "none" ? draw(ctx, view, env) : drawFolded(ctx, view, env),
+    draw(ctx, view, env) {
+      // A new view can change the cadence or move the marker off screen.
+      if (nowFlowTimer !== null) {
+        clearTimeout(nowFlowTimer);
+        nowFlowTimer = null;
+      }
+      if (fold === "none") draw(ctx, view, env);
+      else drawFolded(ctx, view, env);
+    },
     getFold: () => fold,
     setFold(f, opts) {
       if (f === fold) return;
