@@ -324,10 +324,20 @@ export function buildRenderGraph(
       union(e.from.node, e.to.node);
   // 2) then proximity/connection with their pixel budgets
   const elig = graph.nodes.filter((n) => eligible.has(n.id));
+  // In an unprojected view either axis alone can exclude a merge.
+  const flat = xa === 1 && xb === 0 && xc === 0 && xd === 1 && k > 0;
+  const maxGap = Math.max(rule.clusterGapConnectedPx, rule.clusterGapPx);
+  const bottom = elig.map((n) => n.y + nodeHeight(n));
   for (let i = 0; i < elig.length; i++) {
     for (let j = i + 1; j < elig.length; j++) {
       const a = elig[i]!;
       const b = elig[j]!;
+      if (flat && (
+        (a.x - (b.x + b.w)) * k > maxGap ||
+        (b.x - (a.x + a.w)) * k > maxGap ||
+        (a.y - bottom[j]!) * k > maxGap ||
+        (b.y - bottom[i]!) * k > maxGap
+      )) continue;
       if (scope(a.id) !== scope(b.id)) continue; // merge within scope only
       if (holdsLevel(a.id) || holdsLevel(b.id)) continue; // blocks hold their level
       const wired = connected.has([a.id, b.id].sort().join("|"));
@@ -340,21 +350,25 @@ export function buildRenderGraph(
   // so titles and "A → B → C" summaries always read in data direction —
   // never in node insertion order
   const topoIndex = new Map<string, number>();
-  {
+  if (elig.length) {
+    const targets = new Map<string, string[]>();
     const indeg = new Map<string, number>();
     for (const n of graph.nodes) indeg.set(n.id, 0);
-    for (const e of graph.edges)
+    for (const e of graph.edges) {
       indeg.set(e.to.node, (indeg.get(e.to.node) ?? 0) + 1);
+      const list = targets.get(e.from.node);
+      if (list) list.push(e.to.node);
+      else targets.set(e.from.node, [e.to.node]);
+    }
     const q = graph.nodes.filter((n) => !indeg.get(n.id)).map((n) => n.id);
     let idx = 0;
-    while (q.length) {
-      const id = q.shift()!;
+    for (let head = 0; head < q.length; head++) {
+      const id = q[head]!;
       topoIndex.set(id, idx++);
-      for (const e of graph.edges) {
-        if (e.from.node !== id) continue;
-        const d = (indeg.get(e.to.node) ?? 1) - 1;
-        indeg.set(e.to.node, d);
-        if (d === 0) q.push(e.to.node);
+      for (const to of targets.get(id) ?? []) {
+        const d = (indeg.get(to) ?? 1) - 1;
+        indeg.set(to, d);
+        if (d === 0) q.push(to);
       }
     }
     for (const n of graph.nodes)

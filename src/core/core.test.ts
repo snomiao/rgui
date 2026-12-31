@@ -42,6 +42,7 @@ import {
 import { buildRenderGraph, pseudoRect } from "./lod";
 import {
   clampSize,
+  computePortLayout,
   flushSegments,
   resolveOverlap,
   snapConnections,
@@ -157,6 +158,38 @@ describe("一格一物 pack", () => {
     const segs = flushSegments([a, b]);
     expect(segs.length).toBe(1);
     expect(segs[0]!.axis).toBe("h");
+  });
+
+  test("contact pruning preserves pair order and the flush tolerance", () => {
+    const center = mkNode("center", 0, 0);
+    const left = mkNode("left", -200.009, 0);
+    const below = mkNode("below", 0, nodeHeight(center) + 0.009);
+    const far = mkNode("far", 200.011, 0);
+    const segments = flushSegments([center, far, below, left]);
+    expect(segments.map(({ a, b, axis }) => [a.id, b.id, axis])).toEqual([
+      ["center", "below", "h"],
+      ["center", "left", "v"],
+    ]);
+  });
+
+  test("incident edges stay scoped to the node, port and direction", () => {
+    const center = mkNode("m/1", 0, 0);
+    const left = mkNode("l", -400, 0);
+    const right = mkNode("r", 400, 0);
+    const port = { id: "p/1", label: "audio", kind: "audio" as const };
+    center.inputs = [port];
+    center.outputs = [port, { ...port, id: "p/2" }];
+    left.inputs = right.inputs = right.outputs = [port];
+    const nodes = [center, left, right];
+    const edges = [
+      { from: { node: "m/1", port: "p/1" }, to: { node: "l", port: "p/1" } },
+      { from: { node: "m/1", port: "p/2" }, to: { node: "r", port: "p/1" } },
+      { from: { node: "r", port: "p/1" }, to: { node: "m/1", port: "p/1" } },
+    ];
+    const layout = computePortLayout({ nodes, edges }, nodes, []);
+    expect(layout.get("m/1/out/p/1")?.edge).toBe("left");
+    expect(layout.get("m/1/out/p/2")?.edge).toBe("right");
+    expect(layout.get("m/1/in/p/1")?.edge).toBe("right");
   });
 
   test("clampSize stops growth at a neighbor", () => {
@@ -364,6 +397,26 @@ describe("semantic-zoom LOD", () => {
     const far = buildRenderGraph(g, 0.01);
     expect(far.nodes.length).toBe(0);
     expect(far.pseudo.length).toBe(1);
+  });
+
+  test("distance pruning respects connected budgets and projected gaps", () => {
+    const a = mkNode("a", 0, 0);
+    const b = mkNode("b", 500, 0);
+    a.outputs = [{ id: "o", label: "o", kind: "text" }];
+    b.inputs = [{ id: "i", label: "i", kind: "text" }];
+    const nodes = [b, a];
+    const edges = [{ from: { node: "a", port: "o" }, to: { node: "b", port: "i" } }];
+    // Keep minimum-width title chips from overlapping and forcing a second merge.
+    const rule = { ...DEFAULT_RULE, pseudo: { ...DEFAULT_RULE.pseudo, w: 20 } };
+    // The unprojected gap is 30 px, between the two budgets.
+    expect(buildRenderGraph({ nodes, edges: [] }, 0.1, rule).pseudo).toHaveLength(2);
+    const wired = buildRenderGraph({ nodes, edges }, 0.1, rule);
+    expect(wired.pseudo[0]?.members.map((n) => n.id)).toEqual(["a", "b"]);
+    // A 60 px gap becomes 15 px under horizontal foreshortening.
+    b.x = 800;
+    const flat = { nodes, edges: [] };
+    expect(buildRenderGraph(flat, 0.1, rule).pseudo).toHaveLength(2);
+    expect(buildRenderGraph(flat, 0.1, rule, [0.25, 0, 0, 1]).pseudo).toHaveLength(1);
   });
 
   test("pseudo exposes only open ports", () => {
