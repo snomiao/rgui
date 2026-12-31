@@ -70,7 +70,7 @@ const ptr = (type: string, ox: number, oy: number) => {
   return e as unknown as Event;
 };
 
-function boot() {
+function boot(onNodeMoveEnd?: (id: string) => void) {
   const canvas = document.createElement("canvas");
   const c = canvas as unknown as Record<string, unknown>;
   c.getContext = () => stubCtx();
@@ -79,7 +79,7 @@ function boot() {
   Object.defineProperty(canvas, "clientWidth", { value: 800 });
   Object.defineProperty(canvas, "clientHeight", { value: 600 });
   document.body.appendChild(canvas);
-  const viewer = createRgui(canvas, { graph: mkGraph() });
+  const viewer = createRgui(canvas, { graph: mkGraph(), onNodeMoveEnd });
   viewer.setView({ x: 0, y: 0, k: 1 }); // screen coords == world coords
   return { viewer, canvas };
 }
@@ -107,5 +107,48 @@ describe("a live drag survives setGraph", () => {
   // the base graph UNSNAPPED, so a hand-rolled snap() disagrees with it
   test("re-map preserves the grab offset across a later move", () => {
     expect(dragTo(190, true)).toBe(dragTo(190, false));
+  });
+});
+
+describe("layout and gesture lifetime", () => {
+  test("a canceled pointer cannot commit a drag after destroy", () => {
+    const moves: string[] = [];
+    const { canvas, viewer } = boot((id) => moves.push(id));
+    canvas.dispatchEvent(ptr("pointerdown", 150, 50));
+    canvas.dispatchEvent(ptr("pointermove", 290, 50));
+    expect(viewer.graph.nodes[0]!.x).not.toBe(OFF_LATTICE_X);
+    viewer.destroy();
+    canvas.dispatchEvent(ptr("pointercancel", 290, 50));
+    expect(moves).toEqual([]);
+  });
+
+  test("layout completion follows replaced nodes and skips removed ones", () => {
+    const canvas = document.createElement("canvas");
+    (canvas as unknown as Record<string, unknown>).getContext = () => stubCtx();
+    const base = mkGraph().nodes[0]!;
+    const graph = {
+      nodes: ["a", "b", "c", "d"].map((id) => ({ ...base, id })),
+      edges: [],
+    };
+    const calls: string[] = [];
+    const viewer = createRgui(canvas, {
+      graph,
+      onNodeMoveEnd(id) {
+        calls.push(id);
+        if (id === "a") {
+          // A synchronous host update replaces b, removes c and reorders d.
+          const [a, b, , d] = graph.nodes;
+          viewer.setGraph({ nodes: [a!, { ...d! }, { ...b! }], edges: [] });
+        }
+      },
+    });
+    try {
+      viewer.autoLayout({ animate: false, origin: { x: 640, y: 0 } });
+      expect(calls).toEqual(["a", "b", "d"]);
+      expect(viewer.graph.nodes.map((n) => n.x)).toEqual([640, 640, 640]);
+      expect(graph.nodes[1]!.x).toBe(OFF_LATTICE_X);
+    } finally {
+      viewer.destroy();
+    }
   });
 });
