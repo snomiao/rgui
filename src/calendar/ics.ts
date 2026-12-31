@@ -96,14 +96,27 @@ const escapeText = (s: string): string =>
 
 // ── date-times ────────────────────────────────────────────────────────────
 
+// Cache formatters, never offsets: the same zone can change offset across DST.
+// Bound retention when imported calendars reference many different zones.
+const ZONE_FORMATTER_LIMIT = 8;
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+
 /** UTC offset (ms) of an IANA zone at a given instant, via Intl */
 export function zoneOffsetMs(ms: number, tz: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date(ms));
+  let formatter = zoneFormatters.get(tz);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+      hour12: false,
+    });
+    if (zoneFormatters.size >= ZONE_FORMATTER_LIMIT) {
+      zoneFormatters.delete(zoneFormatters.keys().next().value!);
+    }
+    zoneFormatters.set(tz, formatter);
+  }
+  const parts = formatter.formatToParts(new Date(ms));
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
   const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
   return asUtc - Math.floor(ms / 1000) * 1000;
