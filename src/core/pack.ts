@@ -174,12 +174,18 @@ export interface FlushSegment {
  */
 export function flushSegments(nodes: GraphNode[]): FlushSegment[] {
   const out: FlushSegment[] = [];
+  const bounds = nodes.map(rectOf);
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
       const a = nodes[i]!;
       const b = nodes[j]!;
-      const ra = rectOf(a);
-      const rb = rectOf(b);
+      const ra = bounds[i]!;
+      const rb = bounds[j]!;
+      // Separated boxes cannot share a boundary. Keep the original visit order.
+      if (
+        rb.x - (ra.x + ra.w) >= EPS || ra.x - (rb.x + rb.w) >= EPS ||
+        rb.y - (ra.y + ra.h) >= EPS || ra.y - (rb.y + rb.h) >= EPS
+      ) continue;
       // vertical contact: a.right == b.left or b.right == a.left
       for (const [l, r] of [
         [ra, rb],
@@ -311,6 +317,17 @@ export function computePortLayout(
   const cover = sideCoverage(segments);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const layout = new Map<string, PortPlacement>();
+  const incoming = new Map<string, Edge[]>();
+  const outgoing = new Map<string, Edge[]>();
+  const add = (index: Map<string, Edge[]>, id: string, e: Edge) => {
+    const list = index.get(id);
+    if (list) list.push(e);
+    else index.set(id, [e]);
+  };
+  for (const e of graph.edges) {
+    add(outgoing, e.from.node, e);
+    add(incoming, e.to.node, e);
+  }
 
   const coveredAt = (id: string, side: Side, v: number) =>
     (cover.get(id)?.[side] ?? []).some((c) => v >= c.from - EPS && v <= c.to + EPS);
@@ -320,10 +337,9 @@ export function computePortLayout(
     const place = (dir: "in" | "out", ports: GraphNode["inputs"]) => {
       for (let i = 0; i < ports.length; i++) {
         const p = ports[i]!;
-        const wires = graph.edges.filter((e) =>
-          dir === "out"
-            ? e.from.node === n.id && e.from.port === p.id
-            : e.to.node === n.id && e.to.port === p.id,
+        const index = dir === "out" ? outgoing : incoming;
+        const wires = (index.get(n.id) ?? []).filter((e) =>
+          (dir === "out" ? e.from : e.to).port === p.id,
         );
         const others = wires
           .map((e) => byId.get(dir === "out" ? e.to.node : e.from.node))
