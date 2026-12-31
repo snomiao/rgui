@@ -6,6 +6,7 @@ import {
   parseIcsDuration,
   serializeIcs,
   unfoldLines,
+  zoneOffsetMs,
 } from "./ics.js";
 
 const DAY = 86400_000;
@@ -20,7 +21,28 @@ describe("unfoldLines", () => {
   });
 });
 
+describe("zoneOffsetMs", () => {
+  test("offset follows each instant across both DST changes and zone switches", () => {
+    const ny = "America/New_York";
+    const hour = 3600_000;
+    const spring = Date.UTC(2026, 2, 8, 7);
+    const fall = Date.UTC(2026, 10, 1, 6);
+    expect(zoneOffsetMs(spring - 1, ny)).toBe(-5 * hour);
+    expect(zoneOffsetMs(spring, ny)).toBe(-4 * hour);
+    expect(zoneOffsetMs(spring, "Asia/Tokyo")).toBe(9 * hour);
+    expect(zoneOffsetMs(fall - 1, ny)).toBe(-4 * hour);
+    expect(zoneOffsetMs(fall, ny)).toBe(-5 * hour);
+  });
+});
+
 describe("parseIcsDate", () => {
+  test("an invalid TZID still falls back to local time after a valid zone", () => {
+    const value = "20260720T090000";
+    const tokyo = { ms: Date.UTC(2026, 6, 20), allDay: false };
+    expect(parseIcsDate(value, { TZID: "Asia/Tokyo" })).toEqual(tokyo);
+    expect(parseIcsDate(value, { TZID: "Invalid/Zone" })).toEqual(parseIcsDate(value));
+    expect(parseIcsDate(value, { TZID: "Asia/Tokyo" })).toEqual(tokyo);
+  });
   test("UTC, all-day, floating", () => {
     expect(parseIcsDate("20260720T120000Z")).toEqual({
       ms: Date.UTC(2026, 6, 20, 12),

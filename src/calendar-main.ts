@@ -227,11 +227,11 @@ function buildSource(): TimelineSource {
   src.setOnUpdate(() => lane.invalidate());
   return src;
 }
-function rebuild(keepView = true) {
+function rebuild() {
   const v = lane.view;
   source = buildSource();
   lane.setSource(source);
-  if (keepView) lane.setView({ scrollY: v.scrollY, zoomY: v.zoomY });
+  lane.setView({ scrollY: v.scrollY, zoomY: v.zoomY });
   renderChips();
   emptyEl.style.display = events.length ? "none" : "";
   persist();
@@ -976,5 +976,6 @@ window.addEventListener("keydown", (e) => {
 applyTheme();
 renderChips();
 emptyEl.style.display = events.length ? "none" : "";
-if (events.length) rebuild(false);
+// The lane already owns the source built from the stored events.
+if (events.length) persist();
 Object.assign(window as object, { lane, calSource: source });
