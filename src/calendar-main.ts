@@ -499,6 +499,11 @@ function updateGhost() {
     ghostEl.style.display = "none";
     return;
   }
+  // Drag, resize, snap and time-zone changes all refresh the placeholder.
+  const label = `${fmt.format(b.a)} → ${fmt.format(b.b)}`;
+  if (ghostLabel.textContent !== label) ghostLabel.textContent = label;
+  if (createSheet.style.display === "flex" && createTime.textContent !== label)
+    createTime.textContent = label;
   const rect = canvas.getBoundingClientRect();
   const rects = source.spanRects(
     toShifted(b.a),
@@ -532,7 +537,6 @@ function updateGhost() {
     handleEnd.style.top = `${rect.top + Math.max(last.y1 - 8, (last.y0 + last.y1) / 2)}px`;
     ghostLabel.style.left = `${rect.left + first.x0 + 6}px`;
     ghostLabel.style.top = `${rect.top + first.y0 - 20}px`;
-    ghostLabel.textContent = `${fmt.format(b.a)} → ${fmt.format(b.b)}`;
     if (createSheet.style.display === "flex")
       positionSheet(createSheet, rect.top + (first.y0 + last.y1) / 2);
   }
@@ -800,15 +804,6 @@ function saveDraft() {
   dropPlaceholder();
   rebuild();
 }
-
-// keep the create-time line fresh while resizing
-const createTimeSync = () => {
-  const b = phBounds();
-  if (b && createSheet.style.display === "flex")
-    createTime.textContent = `${fmt.format(b.a)} → ${fmt.format(b.b)}`;
-  requestAnimationFrame(createTimeSync);
-};
-requestAnimationFrame(createTimeSync);
 
 // ＋ button: placeholder at the viewport center (discoverability path)
 document.querySelector<HTMLButtonElement>("#newBtn")?.addEventListener("click", () => {

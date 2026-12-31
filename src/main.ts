@@ -54,7 +54,28 @@ labelsEdge.style = { width: 2.5 };
 const stt = graph.nodes.find((n) => n.id === "stt")!;
 stt.bodyRows = 2;
 let phase = 0;
+let waveformVisible = false;
+let waveformTimer: number | undefined;
+
+// The draw hooks know which LOD is actually shown. Their transform includes
+// pan, zoom, viewport rotation and DPR, so compare against backing pixels.
+function waveformInView(
+  ctx: CanvasRenderingContext2D,
+  { width, height }: { width: number; height: number },
+) {
+  const { a, b, c, d, e, f } = ctx.getTransform();
+  const x = a * width, y = b * width, u = c * height, v = d * height;
+  return (
+    e + Math.min(0, x) + Math.min(0, u) < canvas.width &&
+    e + Math.max(0, x) + Math.max(0, u) > 0 &&
+    f + Math.min(0, y) + Math.min(0, v) < canvas.height &&
+    f + Math.max(0, y) + Math.max(0, v) > 0
+  );
+}
+
 stt.body = (ctx, rect) => {
+  if (!waveformInView(ctx, rect)) return;
+  waveformVisible = true;
   ctx.strokeStyle = "#fb923c";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -66,16 +87,25 @@ stt.body = (ctx, rect) => {
   }
   ctx.stroke();
 };
-setInterval(() => {
-  phase += 0.35;
-  viewer.invalidate();
-}, 50);
 
 const viewer = rgui(canvas, {
   graph,
   debug,
   maxDpr: 1.5, // busy homepage: trade a little sharpness for frame rate
   background: false, // page bg shows through; the RGUI title sits BEHIND nodes
+  onFrame() {
+    // Only run the clock while at least one waveform was drawn this frame.
+    if (waveformVisible && waveformTimer === undefined) {
+      waveformTimer = window.setInterval(() => {
+        phase += 0.35;
+        viewer.invalidate();
+      }, 50);
+    } else if (!waveformVisible && waveformTimer !== undefined) {
+      clearInterval(waveformTimer);
+      waveformTimer = undefined;
+    }
+    waveformVisible = false;
+  },
   // host-app hooks (otoji-style integration)
   onNodeMoveEnd: (id, pos) => console.log("[rgui] moveEnd", id, pos),
   isValidConnection: (from, to) => {
@@ -125,6 +155,8 @@ const viewer = rgui(canvas, {
         kind: "canvas",
         height: 22,
         draw: (ctx, rect) => {
+          if (!waveformInView(ctx, rect)) return;
+          waveformVisible = true;
           ctx.strokeStyle = "#fb923c";
           ctx.lineWidth = 1;
           ctx.beginPath();
