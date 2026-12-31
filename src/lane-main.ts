@@ -252,6 +252,7 @@ const signalData = genSeries(0x7e12, 12000);
 let seriesLog = false;
 const buildSeries = () =>
   createSeriesSource(signalData, {
+    immutableSamples: true,
     sampleRate: 50,
     label: "signal · 50 Hz",
     color: "#b25ce0",

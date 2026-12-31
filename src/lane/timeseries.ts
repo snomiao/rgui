@@ -33,11 +33,51 @@ export interface SeriesOptions {
   logScale?: boolean;
   /** symlog linear-region threshold (default 0.05) */
   linthresh?: number;
+  /**
+   * Allow a min/max index for immutable series of 65,536+ samples (default false).
+   * Keep samples unchanged for the lifetime of the source. To update them,
+   * pass a new source to lane.setSource(). Uses about 0.25 bytes per sample.
+   */
+  immutableSamples?: boolean;
 }
 
+const BLOCK_SIZE = 64;
+const MIN_INDEX_SAMPLES = 65_536;
 const PAD_X = 14;
 const SPINE_MIN_PX = 3; // px/sample below this → aggregate to a min–max ribbon
 const DOT_MIN_PX = 16; // px/sample above this → dots + per-sample value labels
+
+function fillIndexedRows(
+  samples: ArrayLike<number>,
+  blocks: { min: Float64Array; max: Float64Array },
+  view: LaneView,
+  lo: number,
+  hi: number,
+  y0: number,
+  mins: Float64Array,
+  maxs: Float64Array,
+) {
+  const rowAt = (i: number) => {
+    const py = worldToScreenY(view, i + 0.5) - y0;
+    return py < 0 ? 0 : py >= mins.length ? mins.length - 1 : py | 0;
+  };
+  for (let i = lo; i <= hi; i++) {
+    const r = rowAt(i);
+    // A whole block can be collapsed only if both ends lie in the same
+    // pixel row. Scan split and partial blocks one sample at a time.
+    const last = i + BLOCK_SIZE - 1;
+    if (i % BLOCK_SIZE === 0 && last <= hi && rowAt(last) === r) {
+      const k = i / BLOCK_SIZE;
+      if (blocks.min[k]! < mins[r]!) mins[r] = blocks.min[k]!;
+      if (blocks.max[k]! > maxs[r]!) maxs[r] = blocks.max[k]!;
+      i = last;
+    } else {
+      const v = samples[i]!;
+      if (v < mins[r]!) mins[r] = v;
+      if (v > maxs[r]!) maxs[r] = v;
+    }
+  }
+}
 
 function fmtTime(sec: number, stepSec: number): string {
   const sign = sec < 0 ? "-" : "";
@@ -56,12 +96,31 @@ export function createSeriesSource(
   const n = samples.length;
   const rate = opts.sampleRate ?? 1;
   const color = opts.color ?? "#b25ce0";
+  // Compute the index during the existing amplitude scan. Without an index
+  // the whole series is a single range, and draws still read live samples.
+  const blockCount =
+    opts.immutableSamples && n >= MIN_INDEX_SAMPLES ? Math.ceil(n / BLOCK_SIZE) : 0;
+  const blocks = blockCount
+    ? { min: new Float64Array(blockCount), max: new Float64Array(blockCount) }
+    : null;
+  const stride = blocks ? BLOCK_SIZE : n;
   let vmin = Infinity;
   let vmax = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const v = samples[i]!;
-    if (v < vmin) vmin = v;
-    if (v > vmax) vmax = v;
+  for (let first = 0; first < n; first += stride) {
+    const end = Math.min(first + stride, n);
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = first; i < end; i++) {
+      const v = samples[i]!;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (blocks) {
+      blocks.min[first / BLOCK_SIZE] = min;
+      blocks.max[first / BLOCK_SIZE] = max;
+    }
+    if (min < vmin) vmin = min;
+    if (max > vmax) vmax = max;
   }
   if (!isFinite(vmin)) {
     vmin = 0;
@@ -179,12 +238,17 @@ export function createSeriesSource(
     const rows = Math.max(1, Math.ceil(worldToScreenY(view, hi + 1) - y0) + 1);
     const mins = new Float64Array(rows).fill(Infinity);
     const maxs = new Float64Array(rows).fill(-Infinity);
-    for (let i = lo; i <= hi; i++) {
-      const py = worldToScreenY(view, i + 0.5) - y0;
-      const r = py < 0 ? 0 : py >= rows ? rows - 1 : py | 0;
-      const v = samples[i]!;
-      if (v < mins[r]!) mins[r] = v;
-      if (v > maxs[r]!) maxs[r] = v;
+    if (blocks && view.zoomY * BLOCK_SIZE <= 1) {
+      fillIndexedRows(samples, blocks, view, lo, hi, y0, mins, maxs);
+    } else {
+      // Keep row projection inline on the hot path for mutable series.
+      for (let i = lo; i <= hi; i++) {
+        const py = worldToScreenY(view, i + 0.5) - y0;
+        const r = py < 0 ? 0 : py >= rows ? rows - 1 : py | 0;
+        const v = samples[i]!;
+        if (v < mins[r]!) mins[r] = v;
+        if (v > maxs[r]!) maxs[r] = v;
+      }
     }
     ctx.fillStyle = withAlpha(color, 0.5);
     ctx.strokeStyle = color;
